@@ -132,15 +132,38 @@ class OperationContext:
         else:
             settings = self.settings
         lamps = settings.get('lamps')
-        frames = [self.photo(item.get('photo')) for item in values(lamps, 'Lamp photos', 3, 8) if isinstance(item, dict)]
-        if len(frames) != len(lamps):
-            raise WorkbenchError('Every lamp setting requires a photograph.')
+        lamp_settings = values(lamps, 'Lamp photos', 3, 8)
+        specifications = []
+        frames = []
+        for item in lamp_settings:
+            if not isinstance(item, dict):
+                raise WorkbenchError('Provide a photograph, bearing and elevation for every lamp.')
+            photo_id = item.get('photo')
+            if not photo_id or item.get('missing') is True or item.get('available') is False:
+                continue
+            frames.append(self.photo(photo_id))
+            specifications.append(item)
+        if len(specifications) < 3:
+            raise WorkbenchError('At least three real photographs from different lamp directions are required.')
         view = frames[0]
         footprint = settings.get('box', [0, 0, view.width, view.height])
         local = box(footprint, view.shape, minimum=5, name='Raking area')
         scale = number(settings.get('mm_per_pixel', 1), 'Millimeters per pixel', 0.001, 300)
         max_error = settings.get('max_error', 0.1)
-        surface, rows, details = raking.recover_surface(frames, lamps, local, (scale, scale), max_error)
+        surface_options = {}
+        for key in ('version', 'surface_version', 'mode', 'surface_mode', 'reconstruction_mode', 'reading_mode',
+                    'priority', 'preset', 'strategy', 'fusion', 'profile',
+                    'detail', 'variant', 'choice', 'style', 'tradeoff', 'preference', 'edge_mode', 'coverage_mode',
+                    'preserve_edges', 'preserve_steep_edges', 'edge_priority', 'steep_edges', 'sharp_edges',
+                    'maximize_coverage', 'coverage_priority', 'more_coverage', 'readable', 'smoothing',
+                    'integration_tolerance', 'integration_tolerance_mm', 'edge_tolerance', 'edge_tolerance_mm',
+                    'height_tolerance', 'height_tolerance_mm', 'consistency_tolerance', 'consistency_tolerance_mm',
+                    'allowed_error', 'allowable_error',
+                    'slope_tolerance', 'slope_error', 'tolerance'):
+            if key in settings:
+                surface_options[key] = settings[key]
+        surface, rows, details = raking.recover_surface(
+            frames, specifications, local, (scale, scale), max_error, **surface_options)
         return surface, rows, details, (scale, scale), frames[0]
 
 
@@ -499,9 +522,68 @@ def raking_action(ctx):
 
 def relief_section_action(ctx):
     surface, _, details, scale, _ = ctx.surface()
-    rows, report, chart = raking.gradient_sections(surface, ctx.settings.get('points'), scale, ctx.settings.get('step', 3))
-    report.update({'surface': ctx.settings.get('surface'), 'surface_evidence': details['coverage']})
-    return Result(rows, report, {'gradient-section.png': chart})
+    settings = ctx.settings
+    straightedge_tolerance = None
+    for key in ('straightedge_tolerance_mm', 'straightedge_tolerance', 'gap_tolerance_mm',
+                'height_tolerance_mm', 'height_tolerance', 'tolerance_mm', 'tolerance',
+                'allowed_error', 'allowable_error'):
+        if settings.get(key) is not None:
+            straightedge_tolerance = settings.get(key)
+            break
+    rows, report, chart = raking.gradient_sections(
+        surface, settings.get('points'), scale, settings.get('step', 3), straightedge_tolerance)
+    report.update({'surface': settings.get('surface'), 'surface_evidence': details['coverage'],
+                   'surface_version': details.get('version', surface.version)})
+    artifacts = {'gradient-section.png': chart}
+    straightedge = raking.straightedge_gap(
+        surface, settings.get('points'), scale, straightedge_tolerance,
+        source_offset=raking.region_origin(surface.region))
+    straightedge_chart = straightedge.pop('chart', None)
+    if straightedge_chart is not None:
+        artifacts['straightedge-gap.png'] = straightedge_chart
+    report['straightedge'] = straightedge
+    report['straightedge_status'] = straightedge['status']
+    report['max_gap_mm'] = straightedge['max_gap_mm']
+    for key in ('gap_mm', 'maximum_gap_mm', 'max_clearance_mm', 'max_gap', 'gap',
+                'common_datum', 'measurable', 'clearance_measurable', 'reason', 'reason_code'):
+        report[key] = straightedge.get(key)
+    report['straightedge_gap_mm'] = straightedge['max_gap_mm']
+    return Result(rows, report, artifacts)
+
+
+def straightedge_action(ctx):
+    settings = ctx.settings
+    points_value = settings.get('points', settings.get('section_points', settings.get('line')))
+    profile_ref = None
+    for key in ('profile', 'relief_profile', 'profile_result', 'section', 'section_result', 'relief_result'):
+        if settings.get(key):
+            profile_ref = settings.get(key)
+            break
+    if profile_ref and (points_value is None or not settings.get('surface')):
+        record = ctx.saved(profile_ref)
+        saved_settings = record.get('settings', {})
+        if points_value is None:
+            points_value = saved_settings.get('points', saved_settings.get('section_points'))
+        if not settings.get('surface') and saved_settings.get('surface'):
+            settings['surface'] = saved_settings['surface']
+    surface, _, details, scale, _ = ctx.surface()
+    tolerance = None
+    for key in ('tolerance_mm', 'straightedge_tolerance_mm', 'gap_tolerance_mm',
+                'height_tolerance_mm', 'height_tolerance', 'tolerance',
+                'allowed_error', 'allowable_error'):
+        if settings.get(key) is not None:
+            tolerance = settings.get(key)
+            break
+    report = raking.straightedge_gap(
+        surface, points_value, scale, tolerance, source_offset=raking.region_origin(surface.region))
+    chart = report.pop('chart', None)
+    rows = [{'check': 'straightedge', **{key: value for key, value in report.items()
+                                         if key not in ('foot_source_xy', 'max_gap_xy', 'blocking_xy')}}]
+    report.update({'surface': settings.get('surface'), 'surface_version': details.get('version', surface.version),
+                   'surface_evidence': details['coverage'],
+                   'straightedge_gap_mm': report.get('max_gap_mm')})
+    artifacts = {'straightedge-gap.png': chart} if chart is not None else {}
+    return Result(rows, report, artifacts)
 
 
 def relight_action(ctx):

@@ -58,6 +58,8 @@ AREAS = {
         'condition-outline': ('Measure a condition area', operations.polygon_action),
         'raking-survey': ('Recover relative relief', operations.raking_action),
         'relief-profile': ('Section a relief map', operations.relief_section_action),
+        'straightedge-gap': ('Measure straightedge gap', operations.straightedge_action),
+        'straightedge-check': ('Check straightedge clearance', operations.straightedge_action),
         'virtual-light': ('Relight a mapped surface', operations.relight_action),
         'relief-patches': ('Find steep relief patches', operations.slope_regions_action),
         'capture-review': ('Check photographic coverage', operations.capture_action),
@@ -91,6 +93,21 @@ AREAS = {
     },
 }
 ACTIONS = {key: details for group in AREAS.values() for key, details in group.items()}
+SURVEY_ALIASES = ('raking-consensus', 'raking-heights', 'height-consensus', 'consistent-heights',
+                  'height-fusion', 'surface-fusion', 'relief-fusion', 'multi-light-relief',
+                  'tile-relief', 'relief-map')
+for alias in SURVEY_ALIASES:
+    ACTIONS.setdefault(alias, ('Recover consistent relief', operations.raking_action))
+
+for alias in ('straightedge', 'straightedge-gap', 'straight-edge-check', 'straight-edge-gap',
+              'straightedge-gap-check', 'straightedge-measurement', 'straight-ruler-check',
+              'ruler-straightedge', 'two-foot-check', 'two-foot-gap',
+              'relief-straightedge', 'profile-straightedge', 'ruler-gap', 'ruler-clearance',
+              'gap-under-ruler', 'gap-under-straightedge', 'maximum-gap',
+              'tile-straightedge', 'tile-warp', 'tile-warp-check', 'tile-lippage',
+              'edge-warp', 'edge-warp-check', 'warp-check', 'warped-edge-check',
+              'warp-edge-check', 'lippage', 'lippage-check', 'feeler-gauge', 'clearance-check'):
+    ACTIONS.setdefault(alias, ('Check straightedge clearance', operations.straightedge_action))
 
 
 def payload():

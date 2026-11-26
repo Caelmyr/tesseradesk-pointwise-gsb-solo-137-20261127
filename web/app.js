@@ -366,7 +366,12 @@ function renderFields() {
     } else if (field.type === 'cut') {
       input = select(key, state.cuts.map(cut => [cut.id, `${cut.name} · ${cut.id.slice(0,8)}`]), value, 'Select an issued cut');
     } else if (field.type === 'options') {
-      input = select(key, field.choices.map(name => [name,name]), value, null);
+      const choices = field.choices.map(choice => {
+        if (Array.isArray(choice)) return choice;
+        if (choice && typeof choice === 'object') return [choice.value, choice.label];
+        return [choice, choice];
+      });
+      input = select(key, choices, value, null);
     } else {
       const area = field.type === 'json' || field.type === 'points';
       input = elem(area ? 'textarea' : 'input');
@@ -496,6 +501,18 @@ function displayResult(result) {
   if (result.kind === 'stock-fitting' && result.data_rows.length) {
     const pick = select('cut-option',result.data_rows.map(item => [item.index,`Fit ${item.index} · ${item.angle_deg}°`]),1);
     topActions.append(pick, button('Issue selected cut','primary',guarded(() => issueCut(result,pick.value,pick))));
+  }
+  if (result.kind === 'relief-profile' || result.kind === 'straightedge-gap' || result.kind === 'straightedge-check') {
+    topActions.append(button('Open straightedge gap tool','mini',guarded(() => {
+      selectTool({id:'straightedge-gap'},'Surface condition');
+      state.settings = {
+        ...state.settings,
+        profile: result.kind === 'relief-profile' ? result.id : state.settings.profile,
+        surface: result.settings?.surface || state.settings.surface,
+        points: result.settings?.points || state.settings.points,
+      };
+      renderFields();
+    })));
   }
   tabs.replaceChildren();
   for (const artifact of result.artifacts) {
