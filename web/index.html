@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#182626">
+  <title>Tessera Desk</title>
+  <link rel="stylesheet" href="/web/styles.css">
+  <script src="/web/app.js" type="module"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="identity" href="/" aria-label="Tessera Desk home"><span class="emblem" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>Tessera Desk<small>Mosaic conservation</small></span></a>
+    <nav class="navigation" aria-label="Workspace views">
+      <button data-screen="workbench" class="nav active">Image desk</button>
+      <button data-screen="conditions" class="nav">Field marks</button>
+      <button data-screen="library" class="nav">Evidence</button>
+    </nav>
+    <div class="header-actions"><button type="button" id="demo" class="soft">Open demo</button><button type="button" id="new-board" class="primary">New board</button></div>
+  </header>
+  <main>
+    <section class="board-heading">
+      <div><p class="context" id="board-state">Conservation board</p><h1 id="board-title">Image survey desk</h1><p class="board-note" id="board-note">Open a board to inspect a mosaic, compare site photographs and prepare repair evidence.</p></div>
+      <div class="board-controls"><label for="board-select">Board</label><select id="board-select"><option value="">Choose board</option></select><button class="ghost" id="rename-board" type="button" title="Edit board details" hidden>Edit</button></div>
+    </section>
+    <div id="notice" class="notice" role="status" hidden></div>
+    <section id="workbench" data-panel="workbench" class="desk">
+      <aside class="photo-rail">
+        <div class="pane-heading"><div><h2>Source photos</h2><span id="photo-count" class="muted">0 photos</span></div><button id="upload" class="icon-action" type="button" aria-label="Add source photos" title="Add source photos">+</button><input id="file-input" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></div>
+        <div id="photo-list" class="photo-list"></div>
+      </aside>
+      <section class="viewer">
+        <div class="viewer-bar"><div class="view-heading"><h2 id="view-name">Reference image</h2><span id="view-meta">Select a photo or result</span></div><div class="view-tools"><button id="show-original" class="icon-action" type="button" hidden>Source</button><button id="zoom-out" class="icon-action" type="button" aria-label="Zoom out">−</button><button id="zoom-in" class="icon-action" type="button" aria-label="Zoom in">+</button></div></div>
+        <div class="canvas" id="canvas"><div class="canvas-empty" id="canvas-empty"><span class="emblem centered" aria-hidden="true"><i></i><i></i><i></i><i></i></span><h3>Choose a photograph</h3><p>The source image and plotted evidence appear here.</p></div><div class="picture" id="picture" hidden><img id="working-photo" alt="Current working photograph"><canvas id="ink"></canvas></div></div>
+        <div class="photo-footer"><span id="cursor">Image coordinates</span><div><button id="undo-point" type="button" class="text-button">Undo point</button><button id="clear-points" type="button" class="text-button">Clear points</button></div></div>
+        <section class="result-panel" id="result-panel" hidden><div class="result-heading"><div><p class="context">Saved result</p><h2 id="result-title"></h2></div><div id="result-actions" class="result-actions"></div></div><div id="artifact-tabs" class="artifact-tabs"></div><div id="result-summary" class="result-summary"></div><div class="row-table" id="result-table"></div></section>
+      </section>
+      <aside class="tool-rail"><section class="analysis-card"><div class="pane-heading"><div><h2>Analysis tools</h2><span class="muted">Choose an operation</span></div></div><div id="tool-groups" class="tool-groups"></div></section><section id="tool-config" class="analysis-card settings" hidden><div class="pane-heading"><div><h2 id="tool-name"></h2><span id="tool-summary" class="muted"></span></div></div><form id="tool-form"><div id="tool-fields"></div><details id="advanced"><summary>Detailed settings</summary><label for="settings-json" class="sr-only">Operation settings JSON</label><textarea id="settings-json" rows="9" spellcheck="false"></textarea><button type="button" id="apply-json" class="ghost">Apply detailed settings</button></details><div class="run-actions"><button type="button" id="load-preset" class="ghost">Demo settings</button><button class="primary" id="run-tool" type="submit">Run analysis</button></div></form></section></aside>
+    </section>
+    <section id="conditions" data-panel="conditions" class="secondary" hidden>
+      <section class="workspace-card"><div class="pane-heading"><div><h2>Field marks</h2><span class="muted">Document conditions directly on the source image.</span></div><button id="mark-current" class="primary" type="button">Add from image points</button></div><div id="mark-list" class="library-list"></div></section>
+      <section class="workspace-card" id="mark-card" hidden><div class="pane-heading"><div><h2 id="mark-title">Condition mark</h2><span id="mark-source" class="muted"></span></div></div><form id="mark-form"><div id="mark-fields"></div><p id="mark-history" class="muted small"></p><button type="submit" class="primary">Save mark</button></form></section>
+    </section>
+    <section id="library" data-panel="library" class="secondary" hidden>
+      <section class="workspace-card"><div class="pane-heading"><div><h2>Saved results</h2><span class="muted">Reopen analysis, source images and measurements.</span></div><a id="archive-link" class="primary button" hidden>Export board ZIP</a></div><label for="result-search" class="sr-only">Search results</label><input id="result-search" placeholder="Search saved results" type="search"><div id="result-list" class="library-list"></div></section>
+      <div><section class="workspace-card"><div class="pane-heading"><div><h2>Issued cuts</h2><span class="muted">Stock tickets for physical replacement pieces.</span></div></div><div id="cut-list" class="library-list"></div></section><section class="workspace-card verification"><h2>Verify an evidence ZIP</h2><p class="muted">Check the package against its recorded fingerprints.</p><form id="package-form"><input type="file" name="archive" accept=".zip" required aria-label="Evidence package"><button class="ghost" type="submit">Verify package</button></form><div id="package-output" role="status"></div></section></div>
+    </section>
+  </main>
+  <dialog id="board-dialog"><form id="board-form" method="dialog"><div class="pane-heading"><h2 id="dialog-heading">New board</h2><button type="button" class="icon-action" id="close-board" aria-label="Close board editor">×</button></div><label for="board-label">Board name</label><input id="board-label" maxlength="100" required><label for="board-notes">Site notes</label><textarea id="board-notes" rows="4" maxlength="2000"></textarea><div class="run-actions"><button class="primary" type="submit">Save board</button></div></form></dialog>
+</body>
+</html>

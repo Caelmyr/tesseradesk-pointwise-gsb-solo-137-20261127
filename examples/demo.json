@@ -1,0 +1,117 @@
+{
+  "title": "North landing mosaic",
+  "notes": "Synthetic conservation survey. Original references, a shifted repeat, a photographed donor slab and four registered raking directions.",
+  "photos": [
+    {
+      "key": "panel",
+      "title": "North landing · Reference",
+      "file": "panel.png"
+    },
+    {
+      "key": "repeat",
+      "title": "North landing · Repeat photo",
+      "file": "repeat.png"
+    },
+    {
+      "key": "donor",
+      "title": "Glazed donor slab · M-108",
+      "file": "donor.png"
+    },
+    {
+      "key": "rake-0",
+      "title": "Raking light · 0°",
+      "file": "rake-0.png"
+    },
+    {
+      "key": "rake-90",
+      "title": "Raking light · 90°",
+      "file": "rake-90.png"
+    },
+    {
+      "key": "rake-180",
+      "title": "Raking light · 180°",
+      "file": "rake-180.png"
+    },
+    {
+      "key": "rake-270",
+      "title": "Raking light · 270°",
+      "file": "rake-270.png"
+    }
+  ],
+  "marks": [
+    {
+      "photo": "panel",
+      "geometry_kind": "line",
+      "coordinates": [
+        [
+          386,
+          98
+        ],
+        [
+          401,
+          116
+        ],
+        [
+          405,
+          140
+        ],
+        [
+          417,
+          170
+        ]
+      ],
+      "label": "Crack across turquoise",
+      "category": "crack",
+      "priority": "soon",
+      "notes": "Check the lower tip at the next survey."
+    },
+    {
+      "photo": "panel",
+      "geometry_kind": "outline",
+      "coordinates": [
+        [
+          314,
+          230
+        ],
+        [
+          330,
+          221
+        ],
+        [
+          339,
+          236
+        ],
+        [
+          337,
+          258
+        ],
+        [
+          318,
+          262
+        ],
+        [
+          312,
+          251
+        ]
+      ],
+      "label": "Chipped tile 4.6",
+      "category": "missing",
+      "priority": "urgent",
+      "notes": "Keep the surviving edge as the tracing perimeter."
+    },
+    {
+      "photo": "panel",
+      "geometry_kind": "pin",
+      "coordinates": [
+        [
+          558,
+          303
+        ]
+      ],
+      "label": "Pale surface deposit",
+      "category": "deposit",
+      "priority": "routine",
+      "notes": "Observe under low-angle illumination."
+    }
+  ]
+}

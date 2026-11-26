@@ -1,0 +1,17 @@
+name: solo140-tessera-desk
+services:
+  workbench:
+    image: solo140-tessera-desk:local
+    build: .
+    network_mode: bridge
+    ports:
+      - "127.0.0.1:${TESSERA_PORT:-19943}:8080"
+    volumes:
+      - boards:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=2).read()"]
+      interval: 3s
+      timeout: 3s
+      retries: 12
+volumes:
+  boards:

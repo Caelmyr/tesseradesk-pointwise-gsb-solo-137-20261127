@@ -1,0 +1,4 @@
+.git
+.venv
+.tessera-data
+**/__pycache__
