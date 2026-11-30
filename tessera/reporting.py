@@ -53,7 +53,8 @@ def _image_extension(filename):
 
 def _content_summary(snapshot):
     return {'photos': len(snapshot['photos']), 'analyses': len(snapshot['operations']), 'condition_marks': len(snapshot['observations']),
-            'cut_tickets': len(snapshot['cuts']), 'marks_by_state': dict(Counter(item['status'] for item in snapshot['observations'])),
+            'cut_tickets': len(snapshot['cuts']), 'emboss_checks': len(snapshot.get('emboss_checks', [])),
+            'marks_by_state': dict(Counter(item['status'] for item in snapshot['observations'])),
             'work_by_kind': dict(Counter(item['kind'] for item in snapshot['operations']))}
 
 
@@ -92,6 +93,7 @@ def make_archive(repo, board, include_originals=True):
                 write_file(f'{location}/{item["name"]}', content, 'result file')
         write_file('condition-marks.json', json_bytes(snapshot['observations']), 'condition notes')
         write_file('cut-tickets.json', json_bytes(snapshot['cuts']), 'material issue records')
+        write_file('emboss-acceptance.json', json_bytes(snapshot.get('emboss_checks', [])), 'emboss trial acceptance checks')
         archive.writestr('manifest.json', json_bytes(manifest))
     if output.tell() > MAX_ARCHIVE:
         raise WorkbenchError('The final archive exceeds the download budget. Export without original images.')

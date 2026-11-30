@@ -59,6 +59,206 @@ def texture_regions(frame, rectangles, smoothing, minimum_coherence):
     return descriptors, {'samples': len(descriptors), 'directional': sum(item['status'] == 'directional' for item in descriptors), 'minimum_coherence': threshold}, composite_overlay(base, blank)
 
 
+EMBOSS_SLOT_OFFSET = 30.0
+EMBOSS_HALF_TURN = 180.0
+
+
+def _half_turn_difference(first, second):
+    gap = abs((first - second) % EMBOSS_HALF_TURN)
+    return min(gap, EMBOSS_HALF_TURN - gap)
+
+
+def _shortest_arc_midpoint(angles):
+    ordered = sorted(value % EMBOSS_HALF_TURN for value in angles)
+    best_start, best_span = ordered[0], EMBOSS_HALF_TURN
+    for start in ordered:
+        span = max((value - start) % EMBOSS_HALF_TURN for value in ordered)
+        if span < best_span - 1e-12:
+            best_start, best_span = start, span
+    return (best_start + best_span / 2) % EMBOSS_HALF_TURN, best_span
+
+
+def _slot_plan(directions, slot_b):
+    """Chassis bearing for one fixed slot pattern and its per-piece deviations.
+
+    With the slot order held fixed, each B-slot original direction is reduced by
+    the 30° clockwise extra turn. The midpoint of the shortest half-turn arc
+    enclosing those reduced directions gives the least-deviation chassis setting.
+    """
+    reduced = [value - (EMBOSS_SLOT_OFFSET if slot_b[index] else 0)
+               for index, value in enumerate(directions)]
+    bearing, span = _shortest_arc_midpoint(reduced)
+    deviations = [_half_turn_difference((bearing + (EMBOSS_SLOT_OFFSET if slot_b[index] else 0)) % EMBOSS_HALF_TURN, value)
+                  for index, value in enumerate(directions)]
+    return bearing, span, deviations
+
+
+def _slot_switches(pattern):
+    return sum(pattern[index] != pattern[index - 1] for index in range(1, len(pattern)))
+
+
+def _candidate_plans(directions):
+    """Every slot pattern reachable with at most one slot change, in sheet order."""
+    plans = []
+    for mask in range(1 << len(directions)):
+        pattern = [bool(mask >> index & 1) for index in range(len(directions))]
+        if _slot_switches(pattern) > 1:
+            continue
+        bearing, span, deviations = _slot_plan(directions, pattern)
+        plans.append({'slots': ['B' if used else 'A' for used in pattern], 'slot_b': pattern, 'bearing': bearing, 'arc': span,
+                      'deviations': deviations, 'maximum': max(deviations), 'switches': _slot_switches(pattern)})
+    return plans
+
+
+def _emboss_signature(plan, limit):
+    """Lower is better: fewest slot changes, then smallest worst deviation, then tighter spread."""
+    return (plan['switches'], round(plan['maximum'], 6) > limit, round(plan['maximum'], 6),
+            round(sum(plan['deviations']), 6), plan['bearing'])
+
+
+def emboss_schedule(frame, rectangles, smoothing, minimum_coherence, limit, tolerance):
+    """Read four original glaze directions and sign the least-stop emboss trial sheet."""
+    scale = number(smoothing, 'Texture detail radius', 0.45, 10)
+    threshold = number(minimum_coherence, 'Minimum directional coherence', 0.03, 1)
+    ceiling = number(limit, 'Maximum allowed deviation', 0.25, 90)
+    recall_tolerance = number(tolerance, 'Verification tolerance', 0.25, 90)
+    layers = values(rectangles, 'Original glaze boxes', 4, 4)
+    readings, _, overlay = texture_regions(frame, layers, scale, threshold)
+    rows = []
+    unreliable = []
+    for index, reading in enumerate(readings, 1):
+        row = {'piece': index, 'sample': f'P{index}', 'box': reading['box'], 'original_angle_deg': reading['angle_deg'],
+               'coherence': reading['coherence'], 'gradient_strength': reading['gradient_strength'],
+               'reading': 'directional' if reading['angle_deg'] is not None else 'unreadable'}
+        if reading['angle_deg'] is None:
+            unreliable.append(f'P{index}')
+        rows.append(row)
+    details = {'pieces': len(rows), 'detail_radius': scale, 'minimum_direction_strength': threshold,
+               'maximum_allowed_deviation': ceiling, 'verification_tolerance': recall_tolerance,
+               'slot_offset_deg': EMBOSS_SLOT_OFFSET, 'half_turn_deg': EMBOSS_HALF_TURN,
+               'unreadable_pieces': unreliable}
+    artifacts = {'original-directions.png': overlay}
+    if unreliable:
+        details.update({'signed': False, 'verdict': 'unreadable', 'slot_order': None, 'slot_changes': None,
+                        'chassis_bearing_deg': None, 'maximum_deviation_deg': None, 'last_piece_emboss_deg': None,
+                        'shortest_arc_deg': None, 'acceptance': 'not signed'})
+        for row in rows:
+            row.update({'slot': None, 'emboss_deg': None, 'deviation_deg': None})
+        title = 'Original glaze direction could not be read for ' + ', '.join(unreliable) + '.'
+        artifacts['emboss-schedule.png'] = _emboss_sketch(rows, None, title)
+        details['signed_sheet'] = title
+        return rows, details, artifacts, title
+
+    directions = [row['original_angle_deg'] for row in rows]
+    plans = _candidate_plans(directions)
+    passing = [plan for plan in plans if plan['maximum'] <= ceiling + 1e-9]
+    if not passing:
+        best = min(plans, key=lambda plan: _emboss_signature(plan, ceiling))
+        details.update({'signed': False, 'verdict': 'over-limit', 'slot_order': best['slots'],
+                        'slot_changes': best['switches'], 'chassis_bearing_deg': round(best['bearing'], 3),
+                        'maximum_deviation_deg': round(best['maximum'], 3), 'last_piece_emboss_deg': None,
+                        'shortest_arc_deg': round(best['arc'], 3), 'acceptance': 'not signed'})
+        for row, slot, deviation in zip(rows, best['slots'], best['deviations']):
+            row.update({'slot': slot, 'emboss_deg': round((best['bearing'] + (EMBOSS_SLOT_OFFSET if slot == 'B' else 0)) % EMBOSS_HALF_TURN, 3),
+                        'deviation_deg': round(deviation, 3)})
+        title = f'Every slot pattern exceeds the {ceiling:g}° deviation limit; best worst piece is {best["maximum"]:.2f}°.'
+        artifacts['emboss-schedule.png'] = _emboss_sketch(rows, best, title)
+        details['signed_sheet'] = title
+        return rows, details, artifacts, title
+
+    chosen = min(passing, key=lambda plan: _emboss_signature(plan, ceiling))
+    alternatives = [{'slot_order': plan['slots'], 'slot_changes': plan['switches'],
+                     'chassis_bearing_deg': round(plan['bearing'], 3), 'maximum_deviation_deg': round(plan['maximum'], 3)}
+                    for plan in sorted(passing, key=lambda plan: _emboss_signature(plan, ceiling))]
+    details.update({'signed': True, 'verdict': 'signed', 'slot_order': chosen['slots'], 'slot_changes': chosen['switches'],
+                    'chassis_bearing_deg': round(chosen['bearing'], 3),
+                    'maximum_deviation_deg': round(chosen['maximum'], 3),
+                    'last_piece_emboss_deg': round((chosen['bearing'] + (EMBOSS_SLOT_OFFSET if chosen['slot_b'][-1] else 0)) % EMBOSS_HALF_TURN, 3),
+                    'shortest_arc_deg': round(chosen['arc'], 3), 'acceptance': 'pending',
+                    'alternative_sheets': alternatives})
+    for row, slot, deviation in zip(rows, chosen['slots'], chosen['deviations']):
+        row.update({'slot': slot, 'emboss_deg': round((chosen['bearing'] + (EMBOSS_SLOT_OFFSET if slot == 'B' else 0)) % EMBOSS_HALF_TURN, 3),
+                    'deviation_deg': round(deviation, 3)})
+    title = (f'{chosen["switches"]} slot change{"" if chosen["switches"] == 1 else "s"}; worst {chosen["maximum"]:.2f}° '
+             f'within {ceiling:g}°; chassis {chosen["bearing"]:.2f}°.')
+    artifacts['emboss-schedule.png'] = _emboss_sketch(rows, chosen, title)
+    details['signed_sheet'] = title
+    return rows, details, artifacts, title
+
+
+def _emboss_sketch(rows, plan, caption):
+    width, height = 980, 400
+    paper = Image.new('RGB', (width, height), (248, 243, 226))
+    draw = ImageDraw.Draw(paper)
+    draw.text((28, 22), 'Four-piece glaze emboss trial', fill=(33, 55, 56), font=measure_font(28))
+    draw.text((30, 62), caption, fill=(92, 92, 75), font=measure_font(17))
+    left, top = 70, 118
+    radius = 108
+    draw.ellipse((left - radius, top - radius, left + radius, top + radius), outline=(150, 165, 152), width=3)
+    draw.line((left - radius, top, left + radius, top), fill=(197, 205, 190), width=1)
+    draw.line((left, top - radius, left, top + radius), fill=(197, 205, 190), width=1)
+    draw.text((left + radius + 10, top - 10), '0°', fill=(120, 128, 112), font=measure_font(15))
+    draw.text((left - 12, top - radius - 26), '90°', fill=(120, 128, 112), font=measure_font(15))
+    colors = [(52, 121, 110), (219, 156, 71), (170, 86, 66), (75, 95, 133)]
+    for index, row in enumerate(rows):
+        if row.get('original_angle_deg') is None:
+            continue
+        bearing = np.radians(row['original_angle_deg'])
+        tip = (left + radius * 0.72 * np.cos(bearing), top + radius * 0.72 * np.sin(bearing))
+        draw.line(((left, top), tip), fill=(*colors[index % len(colors)],), width=3)
+        draw.text((tip[0] + 4, tip[1] - 6), f'P{index + 1}', fill=(*colors[index % len(colors)],), font=measure_font(15))
+    for index, row in enumerate(rows, 1):
+        x = 320
+        y = 108 + (index - 1) * 44
+        draw.text((x, y), f'P{index}', fill=(38, 58, 58), font=measure_font(17))
+        draw.text((x + 42, y), f'original {_fmt_angle(row.get("original_angle_deg"))}', fill=(60, 80, 76), font=measure_font(16))
+        draw.text((x + 232, y), f'slot {row.get("slot") or "—"}', fill=(60, 80, 76), font=measure_font(16))
+        draw.text((x + 330, y), f'press {_fmt_angle(row.get("emboss_deg"))}', fill=(60, 80, 76), font=measure_font(16))
+        draw.text((x + 480, y), f'off {_fmt_angle(row.get("deviation_deg"))}', fill=(60, 80, 76), font=measure_font(16))
+    if plan is not None:
+        draw.text((320, 108 + len(rows) * 44 + 12), f'Chassis bearing {_fmt_angle(plan["bearing"])}',
+                  fill=(33, 55, 56), font=measure_font(18))
+        draw.text((320, 108 + len(rows) * 44 + 38), f'{plan["switches"]} slot change(s) · worst {plan["maximum"]:.2f}°',
+                  fill=(92, 92, 75), font=measure_font(16))
+    return encode_image(paper)
+
+
+def _fmt_angle(value):
+    return '—' if value is None else f'{value:.2f}°'
+
+
+def _recall_boxes(frame):
+    """The re-shoot is read across the whole frame, as the original reader's first line."""
+    return [[0, 0, frame.width, frame.height]]
+
+
+def emboss_recall(frame, smoothing, minimum_coherence, signed_angle, tolerance):
+    """Read the re-shoot's first line and check the half-turn difference to the signed last-piece angle."""
+    scale = number(smoothing, 'Texture detail radius', 0.45, 10)
+    threshold = number(minimum_coherence, 'Minimum directional coherence', 0.03, 1)
+    expected = number(signed_angle, 'Signed last piece angle', 0, 360) % EMBOSS_HALF_TURN
+    slack = number(tolerance, 'Verification tolerance', 0.25, 90)
+    readings = texture_regions(frame, _recall_boxes(frame), scale, threshold)[0]
+    rows = []
+    for reading in readings:
+        observed = reading['angle_deg']
+        difference = None if observed is None else _half_turn_difference(observed, expected)
+        verified = difference is not None and difference <= slack + 1e-9
+        rows.append({'line': reading['sample'], 'box': reading['box'], 'observed_angle_deg': observed,
+                     'signed_edge_deg': round(expected, 3), 'difference_deg': None if difference is None else round(difference, 3),
+                     'coherence': reading['coherence'], 'tolerance_deg': round(slack, 3),
+                     'status': 'verified' if verified else 'unreadable' if observed is None else 'out-of-tolerance'})
+    readable = next((row for row in rows if row['observed_angle_deg'] is not None), None)
+    if readable is None:
+        detail = 'The re-shoot has no readable glaze direction.'
+    elif readable['status'] == 'verified':
+        detail = f'Read {readable["observed_angle_deg"]:.2f}°; {readable["difference_deg"]:.2f}° from the signed edge, within {slack:g}°.'
+    else:
+        detail = (f'Read {readable["observed_angle_deg"]:.2f}°; {readable["difference_deg"]:.2f}° from the signed edge, '
+                  f'exceeds {slack:g}°.')
+    return rows, detail
+
+
 def _roughness_blocks(frame, area, filter_radius, window):
     pixels, allowed, gx, gy = _band_energy(frame, area, filter_radius)
     magnitude = np.hypot(gx, gy)

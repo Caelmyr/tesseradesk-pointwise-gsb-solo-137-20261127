@@ -6,6 +6,7 @@ const state = {
   photos: [], results: [], marks: [], cuts: [], photo: null, view: null,
   tool: null, settings: {}, demo: {}, selected: null, artifact: null, activeMark: null,
   screen: 'workbench', openGroup: 'Photo geometry', points: [], zoom: 1, editingBoard: false,
+  embossChecks: [],
 };
 
 function elem(tag, text, className) {
@@ -122,6 +123,7 @@ async function openBoard(id, newBoard = state.board?.id !== id) {
   state.results = data.results;
   state.marks = data.marks;
   state.cuts = data.cuts;
+  state.embossChecks = data.emboss_checks || [];
   if (newBoard) {
     state.photo = state.photos[0] || null;
     state.selected = null;
@@ -474,6 +476,93 @@ async function issueCut(result, option, selector) {
   alertMessage(receipt.created ? `Cut issued for ${receipt.cut.name}.` : `Cut already issued for ${receipt.cut.name}.`);
 }
 
+function embossChecksFor(result) {
+  return state.embossChecks.filter(check => check.schedule === result.id);
+}
+
+function showEmbossReading(check) {
+  const table = $('emboss-readings');
+  table.replaceChildren();
+  if (!check) return;
+  const rows = [{
+    status: check.status === 'accepted' ? 'acceptance passed' : 'pending review',
+    observed_angle_deg: check.observed_deg,
+    signed_edge_deg: check.signed_deg,
+    difference_deg: check.difference_deg,
+    tolerance_deg: check.tolerance_deg,
+    detail: check.reason,
+  }];
+  const order = Object.keys(rows[0]);
+  const body = elem('table');
+  const head = elem('thead');
+  const header = elem('tr');
+  for (const key of order) header.append(elem('th', readable(key)));
+  head.append(header);
+  body.append(head);
+  const content = elem('tbody');
+  for (const row of rows) {
+    const line = elem('tr');
+    for (const key of order) line.append(elem('td', compactValue(row[key])));
+    content.append(line);
+  }
+  body.append(content);
+  table.append(body);
+}
+
+function renderEmbossPanel(result) {
+  const panel = $('emboss-panel');
+  panel.hidden = result.kind !== 'emboss-schedule';
+  if (result.kind !== 'emboss-schedule') return;
+  const checks = embossChecksFor(result);
+  const latest = checks.at(-1) || null;
+  const badge = $('emboss-badge');
+  const signedOk = result.details.signed !== false;
+  const accepted = latest?.status === 'accepted';
+  badge.textContent = !signedOk ? 'Not signed' : accepted ? 'Acceptance passed' : 'Pending review';
+  badge.classList.toggle('accept-badge', accepted);
+  badge.classList.toggle('pending-badge', !accepted);
+  const details = result.details;
+  let status;
+  if (details.signed === false) {
+    status = details.verdict === 'unreadable'
+      ? `Not signed: the original direction could not be read for ${(details.unreadable_pieces || []).join(', ')}.`
+      : `Not signed: every slot order exceeds the ${details.maximum_allowed_deviation}° deviation limit.`;
+  } else if (!latest) {
+    status = `Signed sheet. Choose the last-piece re-shoot, then Verify. Signed last-piece angle ${details.last_piece_emboss_deg}°; tolerance ${details.verification_tolerance}°.`;
+  } else {
+    const parts = [];
+    if (latest.observed_deg !== null && latest.observed_deg !== undefined) parts.push(`read ${latest.observed_deg}°`);
+    else parts.push('no direction read');
+    if (latest.difference_deg !== null && latest.difference_deg !== undefined) parts.push(`difference ${latest.difference_deg}°`);
+    parts.push(`tolerance ${latest.tolerance_deg}°`);
+    status = `${accepted ? 'Acceptance passed' : 'Pending review'}: ${parts.join(' · ')}. ${latest.reason}`;
+  }
+  $('emboss-status').textContent = status;
+  const picker = $('emboss-photo');
+  picker.hidden = !signedOk;
+  $('emboss-verify').hidden = !signedOk;
+  if (!signedOk) { showEmbossReading(null); return; }
+  const previous = picker.value;
+  picker.replaceChildren(new Option('Select the re-shoot photo', ''));
+  for (const item of state.photos) picker.append(new Option(item.title, item.id));
+  const remembered = latest?.photo || '';
+  const candidate = state.photos.some(item => item.id === previous) ? previous : remembered;
+  picker.value = state.photos.some(item => item.id === candidate) ? candidate : '';
+  picker.disabled = details.signed === false;
+  $('emboss-verify').disabled = details.signed === false;
+  showEmbossReading(latest);
+}
+
+async function verifyEmboss(result) {
+  const photo = $('emboss-photo').value;
+  const receipt = await api(boardPath('/emboss-checks'), {method:'POST', body:{schedule:result.id, photo}});
+  await openBoard(state.board.id, false);
+  displayResult((await api(boardPath(`/results/${result.id}`))).result);
+  const check = receipt.check;
+  alertMessage(check.status === 'accepted' ? `Acceptance passed: read ${check.observed_deg}°, difference ${check.difference_deg}°.` :
+    `Pending review: ${check.reason}`, check.status !== 'accepted');
+}
+
 function displayResult(result) {
   state.selected = result;
   chooseScreen('workbench');
@@ -508,11 +597,17 @@ function displayResult(result) {
   }
   const first = result.artifacts.find(file => file.name.endsWith('.png'));
   if (first) viewArtifact(result, first);
+  renderEmbossPanel(result);
   summary.replaceChildren();
   for (const [key, value] of Object.entries(result.details).filter(([,value]) => value === null || typeof value !== 'object').slice(0,15)) {
     if (key.endsWith('photo') || key === 'working_view' || key === 'primary_photo' || !value && value !== false && value !== 0) continue;
     const chip = elem('span', readable(key));
     chip.append(elem('strong', compactValue(value)));
+    summary.append(chip);
+  }
+  if (result.kind === 'emboss-schedule' && !('acceptance' in result.details)) {
+    const chip = elem('span', 'acceptance');
+    chip.append(elem('strong', result.details.signed === false ? 'not signed' : 'pending'));
     summary.append(chip);
   }
   showTable(result);
@@ -633,6 +728,7 @@ function assignEvents() {
     const data = await api(boardPath('/photos'),{method:'POST',body:form});
     await openBoard(state.board.id,false);
     choosePhoto(data.photos[0]);
+    if (state.selected) renderEmbossPanel(state.selected);
     $('file-input').value = '';
     alertMessage(`${data.photos.length} source photo${data.photos.length === 1 ? '' : 's'} added.`);
   }));
@@ -663,6 +759,11 @@ function assignEvents() {
     renderFields();
   }));
   $('result-search').addEventListener('input',renderResults);
+  $('emboss-verify').addEventListener('click',guarded(async () => {
+    const selected = state.selected;
+    if (!selected || selected.kind !== 'emboss-schedule') throw new Error('Open a signed emboss trial sheet first.');
+    await verifyEmboss(selected);
+  }));
   $('mark-current').addEventListener('click',guarded(()=>showMark()));
   $('mark-form').addEventListener('submit',guarded(saveMark));
   $('package-form').addEventListener('submit',guarded(async event=>{

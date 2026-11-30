@@ -96,10 +96,24 @@ CREATE TABLE IF NOT EXISTS observation_events (
     created TEXT NOT NULL,
     PRIMARY KEY(observation, version)
 );
+CREATE TABLE IF NOT EXISTS emboss_checks (
+    id TEXT PRIMARY KEY,
+    board TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    schedule TEXT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+    photo TEXT REFERENCES photos(id),
+    observed_deg REAL,
+    signed_deg REAL,
+    difference_deg REAL,
+    tolerance_deg REAL,
+    status TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS photos_board_idx ON photos(board, created);
 CREATE INDEX IF NOT EXISTS operations_board_idx ON operations(board, created);
 CREATE INDEX IF NOT EXISTS cuts_donor_idx ON cuts(board, donor, issued_at);
 CREATE INDEX IF NOT EXISTS observations_board_idx ON observations(board, modified);
+CREATE INDEX IF NOT EXISTS emboss_checks_schedule_idx ON emboss_checks(board, schedule, created);
 '''
 
 
@@ -451,6 +465,40 @@ class Repository:
             self._touch(conn, board, modified)
         return self.get_observation(board, key)
 
+    def add_emboss_check(self, board, schedule, photo, observed, signed, difference, tolerance, status, reason):
+        self.get_operation(board, schedule, 'emboss-schedule')
+        key = new_id()
+        created = timestamp()
+        with self.connection(write=True) as conn:
+            self._where_one(conn, 'SELECT id FROM boards WHERE id = ?', (board,), 'Board')
+            if photo is not None:
+                self._where_one(conn, 'SELECT id FROM photos WHERE board = ? AND id = ?', (board, checked_id(photo, 'Photo')), 'Photo')
+            conn.execute('INSERT INTO emboss_checks VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                         (key, board, schedule, photo, observed, signed, difference, tolerance, status, reason, created))
+            row = self._where_one(conn, 'SELECT details FROM operations WHERE board = ? AND id = ?', (board, schedule), 'Result')
+            details = json.loads(row['details'])
+            details['acceptance'] = status
+            details['acceptance_check'] = key
+            conn.execute('UPDATE operations SET details = ? WHERE id = ?', (compact(details), schedule))
+            self._touch(conn, board, created)
+        return self.get_emboss_check(board, key)
+
+    def get_emboss_check(self, board, key):
+        with self.connection() as conn:
+            row = self._where_one(conn, 'SELECT * FROM emboss_checks WHERE board = ? AND id = ?',
+                                  (board, checked_id(key, 'Emboss check')), 'Emboss check')
+            return dict(row)
+
+    def list_emboss_checks(self, board, schedule=None):
+        self.get_board(board)
+        with self.connection() as conn:
+            if schedule is None:
+                rows = conn.execute('SELECT * FROM emboss_checks WHERE board = ? ORDER BY created, id', (board,))
+            else:
+                rows = conn.execute('SELECT * FROM emboss_checks WHERE board = ? AND schedule = ? ORDER BY created, id',
+                                    (board, schedule))
+            return [dict(row) for row in rows]
+
     def archive_snapshot(self, board):
         with self.connection() as conn:
             conn.execute('BEGIN')
@@ -459,9 +507,10 @@ class Repository:
             searches = list(conn.execute('SELECT id FROM operations WHERE board = ? ORDER BY created, id', (board,)))
             marks = list(conn.execute('SELECT * FROM observations WHERE board = ? ORDER BY modified, id', (board,)))
             cuts = self._cut_list(conn, board)
+            checks = [dict(item) for item in conn.execute('SELECT * FROM emboss_checks WHERE board = ? ORDER BY created, id', (board,))]
             data = {'board': dict(raw), 'photos': [dict(item) for item in photos],
                     'operations': [self._op_conn(conn, board, row['id']) for row in searches],
-                    'observations': [_plain_observation(item) for item in marks], 'cuts': cuts}
+                    'observations': [_plain_observation(item) for item in marks], 'cuts': cuts, 'emboss_checks': checks}
             for note in data['observations']:
                 rows = conn.execute('SELECT version, status, priority, notes, created FROM observation_events WHERE observation = ? ORDER BY version', (note['id'],))
                 note['events'] = [dict(item) for item in rows]

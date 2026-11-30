@@ -210,7 +210,19 @@ def create_app(data_path=None):
         data = repo.get_board(board)
         photos = [public_photo(record) for record in repo.list_photos(board)]
         output = repo.list_operations(board)
-        return jsonify(board=data, photos=photos, results=output, cuts=repo.list_cuts(board), marks=repo.list_observations(board))
+        return jsonify(board=data, photos=photos, results=output, cuts=repo.list_cuts(board), marks=repo.list_observations(board),
+                       emboss_checks=repo.list_emboss_checks(board))
+
+    @app.get('/api/boards/<board>/emboss-checks')
+    def emboss_checks(board):
+        schedule = request.args.get('schedule')
+        return jsonify(checks=repo.list_emboss_checks(board, schedule))
+
+    @app.post('/api/boards/<board>/emboss-checks')
+    @heavy
+    def add_emboss_check(board):
+        repo.get_board(board)
+        return jsonify(operations.emboss_check_record(repo, board, payload())), 201
 
     @app.patch('/api/boards/<board>')
     def rename_board(board):
@@ -267,6 +279,10 @@ def create_app(data_path=None):
         except (KeyError, IndexError, TypeError) as exc:
             logging.getLogger(__name__).info('Unusable %s operation settings: %s', kind, type(exc).__name__)
             raise WorkbenchError('Check that all settings and coordinates are complete.') from exc
+        if result.kind:
+            kind = result.kind
+            if not custom_title and result.title:
+                title = result.title
         settings = {**context.settings, '_view': body.get('view'), '_photo': body.get('photo')}
         data = repo.save_operation(board, kind, title, context.sources, settings, result.rows, result.details, result.artifacts)
         return jsonify(result=public_operation(data)), 201

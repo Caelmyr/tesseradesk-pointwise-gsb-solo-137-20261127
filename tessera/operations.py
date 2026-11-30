@@ -11,6 +11,8 @@ class Result:
     rows: list = field(default_factory=list)
     details: dict = field(default_factory=dict)
     artifacts: dict = field(default_factory=dict)
+    kind: str = ''
+    title: str = ''
 
 
 @dataclass
@@ -695,8 +697,52 @@ def texture_direction_action(ctx):
     from . import texture
     view = ctx.base()
     s = ctx.settings
-    rows, details, art = texture.texture_regions(view.frame, s.get('boxes'), s.get('smoothing', 1.2), s.get('coherence', .18))
-    return Result(rows, {**details, 'primary_photo': view.source}, {'glaze-direction.png': art})
+    boxes = s.get('boxes')
+    output = s.get('output', 'auto')
+    if output == 'auto':
+        output = 'four-piece sheet' if isinstance(boxes, (list, tuple)) and len(boxes) == 4 else 'patch readings'
+    output = option(output, ('patch readings', 'four-piece sheet'), 'Texture direction output')
+    if output == 'patch readings':
+        rows, details, art = texture.texture_regions(view.frame, boxes, s.get('smoothing', 1.2), s.get('coherence', .18))
+        return Result(rows, {**details, 'primary_photo': view.source}, {'glaze-direction.png': art})
+    rows, details, art, title = texture.emboss_schedule(
+        view.frame, boxes, s.get('smoothing', 1.1), s.get('coherence', .15),
+        s.get('max_deviation', 15), s.get('verification_tolerance', 5))
+    details.update({'primary_photo': view.source, 'signed_sheet': title})
+    return Result(rows, details, art, kind='emboss-schedule', title='Four-piece glaze emboss trial')
+
+
+def emboss_check_record(repo, board, request):
+    """Re-read a re-shoot with the original texture reader and record the sheet check."""
+    from . import texture
+    schedule = repo.get_operation(board, request.get('schedule'), 'emboss-schedule')
+    photo = request.get('photo') or None
+    signed = schedule['details'].get('last_piece_emboss_deg')
+    tolerance = number(schedule['details'].get('verification_tolerance', 5), 'Verification tolerance', 0.25, 90)
+    observed = difference = None
+    rows = []
+    if photo is None:
+        summary = 'No re-shoot photo was selected, so the sheet stays pending.'
+    else:
+        frame = repo.photo_frame(board, photo)
+        rows, summary = texture.emboss_recall(frame, schedule['settings'].get('smoothing', 1.1),
+                                              schedule['settings'].get('coherence', .15),
+                                              signed if signed is not None else 0, tolerance)
+        observed = next((row['observed_angle_deg'] for row in rows if row['observed_angle_deg'] is not None), None)
+        difference = next((row['difference_deg'] for row in rows if row['difference_deg'] is not None), None)
+    if signed is None:
+        status = 'pending'
+        summary = 'This sheet carries no signed last-piece angle, so the re-shoot cannot be accepted.'
+    elif photo is None or observed is None:
+        status = 'pending'
+    elif difference is not None and difference <= tolerance + 1e-9:
+        status = 'accepted'
+    else:
+        status = 'pending'
+    check = repo.add_emboss_check(board, schedule['id'], photo, observed, signed, difference, tolerance, status, summary)
+    return {'check': check, 'readings': rows, 'tolerance_deg': tolerance,
+            'observed_angle_deg': observed, 'signed_last_piece_deg': signed, 'difference_deg': difference,
+            'verdict': status, 'summary': summary, 'schedule': schedule['id']}
 
 
 def surface_texture_action(ctx):
