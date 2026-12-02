@@ -474,6 +474,97 @@ async function issueCut(result, option, selector) {
   alertMessage(receipt.created ? `Cut issued for ${receipt.cut.name}.` : `Cut already issued for ${receipt.cut.name}.`);
 }
 
+const layerGelName = code => code === 'R' ? 'red gel' : code === 'B' ? 'blue gel' : code;
+const layerCodeName = code => ({R:'red stain',B:'blue stain',G:'gold glaze',V:'empty',T:'transparent (missing evidence)',U:'unknown colour'}[code] || code);
+
+function renderLayerSheet(result) {
+  const details = result.details || {};
+  const panel = $('layer-panel');
+  panel.replaceChildren();
+  if (!details.layer_sheet) { panel.hidden = true; return; }
+  panel.hidden = false;
+  const held = details.layer_status === 'hold';
+  const banner = elem('div', null, `layer-banner ${held ? 'hold' : 'adopted'}`);
+  banner.append(elem('strong', held ? 'HELD FOR REVIEW — no adopted gel order issued' : 'ADOPTED — shared gel order ready'));
+  for (const reason of details.layer_hold_reasons || []) banner.append(elem('span', `• ${reason}`));
+  panel.append(banner);
+
+  const profile = elem('div', null, 'layer-block');
+  profile.append(elem('h3', 'Read stratigraphy (outside → in)'));
+  const stackTable = elem('table');
+  stackTable.append(elem('thead'));
+  const head = elem('tr');
+  head.append(elem('th', 'Area'), elem('th', 'Supported layers before gold glaze'), elem('th', 'Handover'));
+  stackTable.querySelector('thead').append(head);
+  const body = elem('tbody');
+  for (const area of ['A', 'B']) {
+    const outcome = details.area_outcomes?.[area];
+    const tr = elem('tr');
+    tr.append(elem('td', area));
+    tr.append(elem('td', (details.profile_layers?.[area] || []).join(' → ') || '—'));
+    tr.append(elem('td', outcome?.handover || '—'));
+    body.append(tr);
+  }
+  stackTable.append(body);
+  profile.append(stackTable);
+  panel.append(profile);
+
+  const plan = elem('div', null, 'layer-block');
+  plan.append(elem('h3', 'Adopted whole-piece gel order'));
+  const chips = elem('div', null, 'layer-chips');
+  const order = details.adopted_gel_order || '';
+  if (order) {
+    [...order].forEach((code, index) => {
+      const chip = elem('span', `Round ${index + 1}: ${layerGelName(code)}`, 'layer-chip');
+      chips.append(chip);
+    });
+  } else chips.append(elem('span', 'No legal order issued (held).', 'muted'));
+  plan.append(chips);
+  const limits = elem('p', `At most ${details.max_rounds} rounds · ${details.gel_packs?.['red gel'] ?? 2} red packs and ${details.gel_packs?.['blue gel'] ?? 2} blue packs · one pack per round, same gel at both areas.`, 'small muted');
+  plan.append(limits);
+  for (const area of ['A', 'B']) {
+    const outcome = details.area_outcomes?.[area];
+    if (!outcome) continue;
+    const line = elem('p', null, 'small');
+    line.append(elem('strong', `Area ${area}: `));
+    line.append(document.createTextNode(
+      `${outcome.planned_lifts.map(value => value === 'empty pass' ? 'empty pass' : layerCodeName(value)).join(' → ')} · ` +
+      `glaze preserved: ${outcome.original_glaze_preserved ? 'yes' : 'no'} · ` +
+      `clean to glaze: ${outcome.delivered_to_glaze ? 'yes' : 'no'}`));
+    plan.append(line);
+  }
+  panel.append(plan);
+
+  const verification = details.return_verification;
+  if (verification) {
+    const block = elem('div', null, 'layer-block');
+    block.append(elem('h3', 'Return contact sheet verification'));
+    const status = elem('span', verification.status.toUpperCase(), `layer-banner ${verification.status}`);
+    block.append(status);
+    const contactTable = elem('table');
+    const cHead = elem('thead');
+    const hr = elem('tr');
+    hr.append(elem('th', 'Round'), elem('th', 'Gel swept'), elem('th', 'Area A lifted'), elem('th', 'Area B lifted'));
+    cHead.append(hr);
+    contactTable.append(cHead);
+    const cBody = elem('tbody');
+    const rows = result.data_rows.filter(row => row.section === 'contact-gel' || row.section === 'contact-lift');
+    for (const round of Array.from(new Set(rows.map(row => row.round))).sort((a, b) => a - b)) {
+      const tr = elem('tr');
+      const gel = rows.find(row => row.section === 'contact-gel' && row.round === round);
+      const liftA = rows.find(row => row.section === 'contact-lift' && row.round === round && row.area === 'A');
+      const liftB = rows.find(row => row.section === 'contact-lift' && row.round === round && row.area === 'B');
+      tr.append(elem('td', String(round)), elem('td', gel ? layerGelName(gel.code) : '—'),
+        elem('td', liftA ? layerCodeName(liftA.code) : '—'), elem('td', liftB ? layerCodeName(liftB.code) : '—'));
+      cBody.append(tr);
+    }
+    contactTable.append(cBody);
+    block.append(contactTable);
+    for (const reason of verification.reasons || []) block.append(elem('p', `• ${reason}`, 'small muted'));
+    panel.append(block);
+  }
+}
+
 function displayResult(result) {
   state.selected = result;
   chooseScreen('workbench');
@@ -515,6 +606,7 @@ function displayResult(result) {
     chip.append(elem('strong', compactValue(value)));
     summary.append(chip);
   }
+  renderLayerSheet(result);
   showTable(result);
 }
 

@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import appearance, condition, fabrication, fieldcheck, geometry, layout, pattern, raking, reporting, survey
+from . import appearance, condition, fabrication, fieldcheck, geometry, layers, layout, pattern, raking, reporting, survey
 from .imaging import WorkbenchError, box, color_tuple, encode_frame, integer, number, option, point, string, values
 
 
@@ -279,12 +279,39 @@ def colour_delta_action(ctx):
 
 
 def cleaning_action(ctx):
-    base, aligned, first_id, second_id, transform = ctx.pair()
     settings = ctx.settings
-    rows, details, output = appearance.compare_cleaning(base, aligned, settings.get('areas'), settings.get('control'),
-                                                        settings.get('max_control_change', 5), settings.get('min_lightening', 3))
-    details.update({'primary_photo': first_id, 'comparison_photo': second_id, 'registration': settings.get('registration')})
-    return Result(rows, details, output)
+    rows, details, artifacts = [], {}, {}
+    view = ctx.base()
+    base = view.frame
+    first_id = view.source
+    # Ordinary before/after trial: untreated control, colour difference and
+    # lightening keep working exactly as before when a paired photo is chosen.
+    if settings.get('registration') or settings.get('comparison'):
+        before, aligned, first_id, second_id, transform = ctx.pair()
+        base = before
+        comparison_rows, comparison_details, output = appearance.compare_cleaning(
+            before, aligned, settings.get('areas'), settings.get('control'),
+            settings.get('max_control_change', 5), settings.get('min_lightening', 3))
+        rows.extend(comparison_rows)
+        details.update(comparison_details)
+        artifacts.update(output)
+        details.update({'primary_photo': first_id, 'comparison_photo': second_id,
+                        'registration': settings.get('registration'), 'to_comparison': transform.tolist()})
+    # Reusable layered cleaning sheet: stratigraphy cards, shared gel order and
+    # optional return contact-sheet verification on a separately uploaded photo.
+    if settings.get('layer_sheet_enabled') or isinstance(settings.get('layer_sheet'), dict):
+        config = settings.get('layer_sheet')
+        if not isinstance(config, dict):
+            config = {}
+        return_frame = ctx.photo(settings['return_photo']) if settings.get('return_photo') else None
+        sheet_rows, sheet_details, sheet_artifacts = layers.build_layer_sheet(base, return_frame, config)
+        rows.extend(sheet_rows)
+        details.update(sheet_details)
+        artifacts.update(sheet_artifacts)
+    if not artifacts:
+        raise WorkbenchError('Choose a comparison photo for the control trial or enable the layered cleaning sheet.')
+    details.setdefault('primary_photo', first_id)
+    return Result(rows, details, artifacts)
 
 
 def colour_hotspots_action(ctx):
